@@ -1,0 +1,16 @@
+{
+  "pull_id": "20261130T114025Z",
+  "fetched_at": "2026-11-30T11:40:25.933046+00:00",
+  "status": "ok",
+  "n_rows_total_continent": 68,
+  "coverage": {
+    "n_fires": 8,
+    "n_attributed": 6,
+    "n_dropped": 2,
+    "pct_dropped": 25.0,
+    "dist_km_median": 16.877049913131465,
+    "dist_km_p95": 510.19692673342524,
+    "dist_km_max": 650.8887360169601,
+    "max_km_cap": 60.0
+  }
+}
