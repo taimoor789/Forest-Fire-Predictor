@@ -1,0 +1,34 @@
+{
+  "model_type": "Canadian Fire Weather Index System",
+  "fwi_standard": "FWI1987 (Van Wagner, 1987)",
+  "methodology": "Persisted daily FFMC/DMC/DC accumulation per cell with seasonal reinitialization",
+  "algorithm": "Pure CFWIS (Van Wagner, 1987)",
+  "processing_stats": {
+    "total_locations": 7537,
+    "processed_successfully": 7537,
+    "processing_errors": 0,
+    "processing_time_seconds": 107.577816,
+    "fwi_statistics": {
+      "min_fwi": 7.83559954100813e-10,
+      "max_fwi": 10.40479214450854,
+      "mean_fwi": 0.4743791695341162,
+      "very_low_count": 7083,
+      "low_count": 285,
+      "moderate_count": 159,
+      "high_count": 10,
+      "very_high_count": 0,
+      "extreme_count": 0
+    },
+    "ml_shadow": {
+      "scored_count": 7537,
+      "agreement_rate": 0.9099111052142762,
+      "ml_class_distribution": {
+        "Very Low": 7153,
+        "Moderate": 117,
+        "Low": 267
+      }
+    }
+  },
+  "last_trained": "2026-12-04T22:45:05.482878",
+  "version": "FWI_2.1_Pure"
+}
