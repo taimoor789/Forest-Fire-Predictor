@@ -2,7 +2,7 @@
   "snapshot_date": "2026-12-16",
   "n_cells": 7537,
   "n_ml_scored": 7537,
-  "predictions_timestamp_age_hours": 0.07,
+  "predictions_timestamp_age_hours": 15.24,
   "deploy_sha": "0b9259312b71eef872e64c477dcef6b00490f027",
   "percentiles": {
     "ffmc": {
