@@ -4,7 +4,7 @@
 
 A Python-based backend that runs a fully automated daily pipeline — collecting fresh weather data and calculating fire danger levels for 7,537 grid cells across Canada — using persisted daily FFMC/DMC/DC accumulation with seasonal reinitialization.
 
-**Live:** [forestfirepredictor.com](https://forestfirepredictor.com) · **API:** [forest-fire-predictor-api.onrender.com](https://forest-fire-predictor-api.onrender.com)
+**Live:** [forestfirepredictor](https://fire-risk-predictor.vercel.app/) · **API:** [forest-fire-predictor-api.onrender.com](https://forest-fire-predictor-api.onrender.com)
 
 ---
 
