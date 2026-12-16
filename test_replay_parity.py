@@ -1,22 +1,5 @@
 """
 Stage 6 anti-drift guard for ml/replay_fwi.py.
-
-What this does and doesn't test: it does NOT compare ERA5-Land-driven replay
-output against live production's persisted fwi_state.json codes -- those are
-driven by different weather providers (ERA5-Land vs. ECCC HRDPS/GDPS/HRDPA,
-see ml/config.py's Stage 5 comment) and are expected to diverge. There is
-also no historical fwi_state.json snapshot in the repo to replay against --
-the file holds only the latest state, overwritten each run.
-
-What it DOES test, using real rows from a live weather_data/*.csv: that
-ml.replay_fwi.replay_one_cell()'s orchestration (bootstrap_from_window() +
-advance_one_day() + the GAP_REINIT_DAYS check) reduces to EXACTLY the same
-result as calling those same fire_risk.py methods directly -- catching any
-transcription bug (wrong column, wrong date type, an off-by-one in the gap
-check) introduced into replay_fwi.py without touching fire_risk.py itself.
-This is the permanent guard against the exact failure mode that invalidated
-the original backtest notebook: FWI logic re-derived by hand, once, that
-silently drifted from production.
 """
 
 import glob
@@ -35,9 +18,6 @@ def _latest_weather_rows(n=5):
 
 
 def test_single_day_bootstrap_matches_direct_calls():
-    """No warmup history (bootstrap from an empty window) is bootstrap_from_
-    window's own documented fallback -- exactly what a first-ever run for a
-    cell looks like in production too."""
     rows = _latest_weather_rows(5)
 
     for _, row in rows.iterrows():
@@ -71,10 +51,7 @@ def test_single_day_bootstrap_matches_direct_calls():
 
 
 def test_gap_reinit_triggers_seasonal_reset():
-    """A gap longer than GAP_REINIT_DAYS between two weather rows for the
-    same cell must force a fresh seasonal reinit, exactly as
-    process_all_locations() does (fire_risk.py:662-667) -- not a silent
-    continuation from stale codes."""
+    """A gap longer than GAP_REINIT_DAYS between two weather rows for the same cell must force a fresh seasonal reinit"""
     rows = _latest_weather_rows(1)
     row = rows.iloc[0]
     cell_id = f"{row['lat']:.4f}_{row['lon']:.4f}"

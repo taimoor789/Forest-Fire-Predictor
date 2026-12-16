@@ -1,13 +1,5 @@
 """
-Stage 5 gate: ml/weather/adapter.py's output must be in the same units and
-plausible range as collect_weather_grid_eccc.py's live weather_data/*.csv --
-this is exactly the check that would have caught the original NASA POWER
-wind-units bug (m/s fed raw, mean 3.49 vs production's 19.60 km/h) and the
-daily-mean-vs-local-noon RH bug before any model was trained on it.
-
-Not a strict distributional match (different provider, different weather --
-see ml/config.py's Stage 5 comment on the CaSPAr->ERA5 pivot) -- just a
-physical-plausibility + same-units sanity gate.
+Stage 5 gate: ml/weather/adapter.py's output must be in the same units and plausible range as collect_weather_grid_eccc.py's live weather_data/*.
 """
 
 import glob
@@ -40,8 +32,7 @@ def test_same_five_columns(adapter_sample, live_reference):
 
 
 def test_temperature_celsius_range(adapter_sample):
-    # Canada, any season: -50C to 45C covers every plausible reading;
-    # Kelvin-forgot-to-convert would show ~250-320.
+    # Canada, any season: -50C to 45C covers every plausible reading
     assert adapter_sample["temperature"].between(-50, 45).all()
 
 
@@ -61,8 +52,6 @@ def test_wind_speed_kmh_not_ms(adapter_sample, live_reference):
 
 
 def test_pressure_hpa_range(adapter_sample):
-    # hPa at sea level ~1013; surface stations in mountainous terrain go
-    # much lower. Pa-unconverted would show ~69000-103000.
     assert adapter_sample["pressure"].between(600, 1050).all()
 
 
@@ -76,9 +65,6 @@ def test_no_missing_rows(adapter_sample):
 
 
 def test_full_season_coverage_per_cell(adapter_sample):
-    # 75-day pre-season warmup (config.REPLAY_WARMUP_DAYS) + 214-day fire
-    # season (Apr 1 - Oct 31 inclusive) = 289 days, every one of them,
-    # per cell -- the adapter doesn't restrict to the season window itself,
-    # that's Stage 7's job (ml/build_dataset.py).
+    # 75-day pre-season warmup 
     counts = adapter_sample.groupby("cell_id").size()
     assert (counts == 289).all()

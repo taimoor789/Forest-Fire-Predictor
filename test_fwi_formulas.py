@@ -1,25 +1,5 @@
 """
 Regression test for the Canadian FWI System formulas in fire_risk.py.
-
-The oracle here is an independent, direct transcription of the official
-cffdrs R package source (github.com/cran/cffdrs/tree/master/R --
-fine_fuel_moisture_code.r, duff_moisture_code.r, drought_code.r,
-initial_spread_index.r, buildup_index.r, fire_weather_index.r), which cites
-Van Wagner & Pickett (1985) and Van Wagner (1987) directly. It is written
-from scratch here rather than copied from fire_risk.py, specifically so a
-bug shared between the two wouldn't hide from this test.
-
-The reference uses the R package's more precise constant
-250*59.5/101 = 147.27722... in the FFMC/ISI moisture-content conversion;
-fire_risk.py uses the standard textbook rounding of 147.2 (used throughout
-the Van Wagner 1987 publication and most implementations). That's a real,
-understood, ~0.05% difference -- not a bug -- so comparisons use a loose
-enough tolerance to pass on that rounding while still failing hard on an
-actual formula error (e.g. the pre-fix DC bug was a ~30% error, and the
-pre-fix DMC bug produced single-day jumps of 80-100+ points -- both wildly
-outside this tolerance).
-
-Run directly: python test_fwi_formulas.py
 """
 
 import sys
@@ -30,7 +10,7 @@ from fire_risk import CanadianFireWeatherIndex
 fwi_calc = CanadianFireWeatherIndex()
 
 
-# ---- Independent oracle: official cffdrs formulas, transcribed from source ----
+#Independent oracle: official cffdrs formulas, transcribed from source 
 
 def r_ffmc(ffmc_yda, temp, rh, ws, prec):
     C = 250.0 * 59.5 / 101.0
@@ -122,9 +102,9 @@ def r_fwi(isi, bui):
     return np.exp(2.72 * (0.434 * np.log(bb)) ** 0.647)
 
 
-# ---- Scenarios: cover the no-rain path, both DMC/DC rain branches (above
+# Scenarios: cover the no-rain path, both DMC/DC rain branches (above
 # and below their respective thresholds), a cold-clamp day that still gets
-# rain-wetted, and each DMC b-coefficient branch (<=33, <=65, >65). ----
+# rain-wetted, and each DMC b-coefficient branch (<=33, <=65, >65). 
 
 SCENARIOS = [
     # name, ffmc_yda, dmc_yda, dc_yda, temp, rh, ws, rain, month

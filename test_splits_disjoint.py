@@ -1,10 +1,5 @@
 """
-Stage 8 guard: none of the pre-registered split regimes may leak a cell or
-date across a train/test (or train/calibration/test) boundary. Runs against
-the real data/dataset_full.parquet, not a synthetic fixture -- the failure
-mode this guards against (the original pipeline's train/test split sharing
-identical P(historical_fire=1) to 13 decimal places) only shows up against
-real data's actual block/year structure.
+Stage 8 guard: none of the pre-registered split regimes may leak a cell or date across a train/test (or train/calibration/test) boundary. 
 """
 
 import pandas as pd
@@ -29,12 +24,7 @@ def folds(dataset):
 
 
 def test_no_degenerate_fold(dataset, folds):
-    """Regression test: a purely geographic KMeans partition once landed an
-    entire fold (33 blocks) in the high Arctic tundra, which structurally
-    never burns -- 907,360 downstream rows with zero fire labels, which
-    silently collapsed Stage 10's IsotonicRegression calibrator to a
-    constant (verified: test PR-AUC dropped to exactly the base rate).
-    Every fold must have a real, non-trivial positive count."""
+    """Regression test: a purely geographic KMeans partition once landed an entire fold (33 blocks) in the high Arctic tundra, which structurally never burns"""
     for i, f in enumerate(folds):
         sub = dataset[dataset["block_id"].isin(f)]
         assert sub[TARGET_COL].sum() >= 1000, f"fold {i} has too few positives ({sub[TARGET_COL].sum()})"
@@ -67,7 +57,7 @@ def test_spatial_split_no_block_in_both_train_and_test(dataset, folds):
 
 def test_spatial_split_buffer_excluded_from_train(dataset, folds):
     """Every block within the buffer ring of the test blocks must be in
-    NEITHER train nor test -- excluded entirely, not silently in train."""
+    NEITHER train nor test """
     train_mask, test_mask = splits.spatial_split(dataset, folds, fold_idx=0)
     all_blocks = set(dataset["block_id"].unique())
     test_blocks = folds[0]

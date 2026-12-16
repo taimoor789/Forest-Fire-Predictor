@@ -1,24 +1,5 @@
 """
 Structural leakage guard for ml/build_historical_fire.py.
-
-The bug this exists to catch: the original data/canada_fire_grid.csv
-historical_fire column was built from NFDB's all-time record with no date
-filter, so it included each target year's own fires -- measured as
-P(fire in 2023 | historical_fire=0) = 0.0 exactly, across 200,020 rows.
-
-This test re-derives the historical_fire features directly (not via the
-cached parquet) for a few target years and asserts, mechanically, that no
-fire with year >= target_year ever contributed to that target year's count
--- the direct cause of the original leak, checked at the source rather than
-inferred from a downstream statistic.
-
-A fuller statistical check -- P(fire in year Y | hist_fire_any_prior=0) > 0,
-the exact number the original leak made exactly 0.0 -- requires Stage 4's
-labels (which fires actually happened in year Y, cell by cell) and belongs
-in that stage's test suite once it exists; this test only needs the raw
-NFDB archive and the Stage 2 build function, so it can run standalone.
-
-Run directly: python3 test_historical_fire_leakage.py
 """
 
 import sys
