@@ -1,29 +1,3 @@
-"""
-Normalizes the raw ERA5-Land GRIB files (ml/weather/era5_client.py) into
-exactly the five keys fire_risk.py's advance_one_day() reads -- temperature
-(C), humidity (%), wind_speed (km/h), pressure (hPa), precip_24h_mm -- in
-production's exact units, so Stage 6's replay can call advance_one_day()
-directly with no further conversion.
-
-Derivations, verified against real downloaded files before being relied on:
-  - Only 2m_temperature and 2m_dewpoint_temperature are available (no direct
-    RH variable) -- relative humidity is derived via the standard
-    August-Roche-Magnus approximation, accurate to within ~0.1-0.4% for
-    typical atmospheric conditions.
-  - Only 10m u/v wind components are available -- speed = sqrt(u^2+v^2).
-  - total_precipitation ("tp") is CUMULATIVE from 00:00 UTC that GRIB
-    "time" through each hourly "step" (confirmed empirically: values rise
-    monotonically from step=1 to step=24 within one day, matching ECMWF's
-    documented forecast-style accumulation convention) -- NOT a per-hour
-    increment. A true 24h total ending at UTC hour H on date D is:
-        daily_total(D-1) - partial(D-1, H) + partial(D, H)
-    where daily_total(D) = tp(time=D, step=24) and partial(D, H) =
-    tp(time=D, step=H). Summing 24 raw hourly values (treating them as
-    increments) would silently overcount by roughly a factor proportional
-    to the accumulation curve -- this was checked against real data, not
-    assumed from documentation alone.
-"""
-
 import zipfile
 from pathlib import Path
 
@@ -38,9 +12,6 @@ RAW_DIR = config.REFERENCE_DIR / "era5"
 
 
 def _unzipped_grib_path(zip_path: Path) -> Path:
-    """era5_client.py's downloads are zip-wrapped regardless of the
-    requested format (verified for both netcdf and grib) -- extract once,
-    cache the extracted path alongside the zip."""
     extract_dir = zip_path.with_suffix("")  # e.g. hourly_2019_part0.grib -> hourly_2019_part0/
     extract_dir.mkdir(exist_ok=True)
     grib_path = extract_dir / "data.grib"
@@ -54,11 +25,6 @@ def _unzipped_grib_path(zip_path: Path) -> Path:
 
 
 def _load_chunked(kind: str, year: int) -> xr.Dataset:
-    """era5_client.py splits each year's request into <=CHUNK_MAX_DAYS-day
-    chunks to stay under CDS's cost limit (a 289-day single request was
-    rejected outright; verified) -- load every part_N file for this
-    year/kind and concatenate along `time`, sorted, so the rest of the
-    adapter sees one continuous per-year dataset exactly as before."""
     paths = sorted(RAW_DIR.glob(f"{kind}_{year}_part*.grib"))
     if not paths:
         raise FileNotFoundError(f"No {kind}_{year}_part*.grib files found in {RAW_DIR}")
@@ -75,7 +41,6 @@ def load_precip(year: int) -> xr.Dataset:
 
 
 def relative_humidity_pct(t2m_k, d2m_k):
-    """August-Roche-Magnus approximation. Inputs in Kelvin."""
     t_c = t2m_k - 273.15
     td_c = d2m_k - 273.15
     numerator = np.exp((17.625 * td_c) / (243.04 + td_c))
@@ -88,29 +53,12 @@ def wind_speed_kmh(u10, v10):
 
 
 def _dedupe_prefer_valid(times, values_2d):
-    """era5_client.py's per-year chunking (required to stay under CDS's cost
-    limit -- see era5_client.py's docstring) makes CDS auto-prepend one
-    boundary day to whichever chunk starts mid-accumulation, to supply that
-    chunk's first requested hour. That boundary date then appears in BOTH
-    chunks after concatenation, but each contributes only a PARTIAL view of
-    it (verified directly: one chunk has a valid step=16 reading and NaN at
-    step=24 for that date, the other has the reverse) -- a plain last-write-
-    wins dict from a duplicate key would silently pick the NaN half.
-
-    `values_2d` is (time, cell); NaN-aware groupby-mean over duplicate time
-    rows keeps whichever of the (at most two) values is real per cell,
-    since the other is NaN -- vectorized across all cells at once. Returns
-    {date: 1D array of per-cell values}.
-    """
     df = pd.DataFrame(values_2d, index=pd.DatetimeIndex(times, name="time"))
     deduped = df.groupby(level="time").mean()  # skipna by default -- NaN+real -> real
     return {date: row.values for date, row in deduped.iterrows()}
 
 
 def extract_year(year: int, grid_domain: pd.DataFrame) -> pd.DataFrame:
-    """One row per (cell_id, date) with temperature/humidity/wind_speed/
-    pressure/precip_24h_mm in fire_risk.py's exact units. `grid_domain`
-    should already be filtered to in-domain cells."""
     print(f"Loading ERA5-Land GRIB files for {year}...")
     hourly = load_hourly(year)
     precip = load_precip(year)
@@ -134,9 +82,6 @@ def extract_year(year: int, grid_domain: pd.DataFrame) -> pd.DataFrame:
         wind_kmh = wind_speed_kmh(h["u10"].values, h["v10"].values)
         pressure_hpa = (h["sp"] / 100.0).values
 
-        # ---- precip: true 24h total ending at target_hour, per the
-        # cumulative-accumulation formula derived from real observed data
-        # (see module docstring) ----
         p_sel = precip.sel(latitude=lat_da, longitude=lon_da, method="nearest")
         daily_total = p_sel["tp"].sel(step=pd.Timedelta(hours=24), method="nearest")   # (time, cell)
         partial = p_sel["tp"].sel(step=step, method="nearest")                         # (time, cell)

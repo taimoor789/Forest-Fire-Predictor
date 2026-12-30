@@ -1,38 +1,3 @@
-"""
-Stage 10: final model selection, calibration, and out-of-sample tier
-derivation. Structural fix for the original tier/model mismatch (verified:
-ml_tier_thresholds.json was ~10 hours older than the model it was supposedly
-calibrated for -- calibrated against a different fit than what shipped):
-fit on train only -> calibrate on a DISJOINT calibration split -> derive
-tier bounds on that SAME calibration split -> report tier fire rates on the
-untouched test split -> one atomic write of model + features + tiers +
-metrics, one manifest run_id, a load-time hash assertion downstream can
-check before trusting the pair.
-
-Model selection is nested: RandomForest (the original, unmodified
-hyperparameters from the now-quarantined scripts/train_final_model.py --
-kept as a fixed reference point, not retuned, since there's no reproducible
-prior baseline to prefer over it) plus a small pre-registered LightGBM grid,
-compared via inner cross-validation using whichever spatial folds remain
-after folds 0 and 1 (Stage 8's test and calibration sets, never touched
-here). The
-selection rule (highest mean inner-CV PR-AUC) and the candidate grid are
-both fixed before running, not chosen after seeing results.
-
-features.json and tiers.json both carry the same run_id -- fire_risk.py
-checks they match at load time (a plain string comparison, no ml/ import
-needed at serve time, matching requirements-ml.txt's separation from the
-deploy-time requirements.txt) before trusting the pair. This is the direct
-fix for the original tier/model mismatch bug.
-
-Uses the exact same A5 feature set Stage 9 validated (docs/PREREGISTRATION.md)
--- feature-derivation logic is intentionally duplicated from
-ml/build_ablation.py rather than imported, so touching this file can't
-retroactively change what Stage 9's already-committed ablation numbers mean.
-
-Run as a module from the repo root: python3 -m ml.train
-"""
-
 import json
 import time
 
@@ -51,11 +16,6 @@ TARGET_COL = f"label_w{config.PRIMARY_LABEL_WINDOW}"
 RF_PARAMS = dict(n_estimators=100, max_depth=10, min_samples_leaf=30,
                   class_weight="balanced", n_jobs=-1, random_state=config.SEED)
 
-# Small, pre-registered grid -- fixed before running, not chosen after
-# seeing results. LightGBM is included because, per docs/PREREGISTRATION.md
-# and the rebuild plan, "no reproducible XGBoost baseline exists to prefer
-# over RF" was true only because nothing was ever properly evaluated;
-# now that a real harness exists (Stage 9), it's worth a genuine comparison.
 LGBM_CANDIDATES = {
     "lgbm_a": dict(num_leaves=31, learning_rate=0.05, n_estimators=200, is_unbalance=True,
                     random_state=config.SEED, n_jobs=-1, verbosity=-1),
@@ -98,12 +58,6 @@ def _fit_candidate(name, params, X_train, y_train):
 
 
 def inner_cv_select(df, fit_train_mask, folds, feature_cols):
-    """Inner spatial CV over whatever folds remain after folds 0 (test) and
-    1 (calibration) -- entirely within fit_train, never touching those two.
-    Not hardcoded to 3: ml.splits.spatial_folds can return fewer than
-    N_SPATIAL_FOLDS if a degenerate (near-zero-positive) fold got merged
-    into a healthy one during repair -- see splits.py's docstring for the
-    Arctic-tundra fold this guards against."""
     candidates = {"rf_original": RF_PARAMS, **LGBM_CANDIDATES}
     inner_pool_folds = folds[2:]
     n_inner = len(inner_pool_folds)
@@ -145,9 +99,6 @@ def inner_cv_select(df, fit_train_mask, folds, feature_cols):
 
 
 def derive_tiers(calib_probs, calib_labels, n_tiers=N_TIERS):
-    """Equal-frequency (quantile) tier boundaries on the calibration
-    split's calibrated probabilities -- matches production's 6-named-class
-    UX. Returns (bounds, fire_rates_on_calibration_split)."""
     quantiles = np.linspace(0, 1, n_tiers + 1)
     bounds = np.quantile(calib_probs, quantiles)
     bounds[0], bounds[-1] = 0.0, 1.0 + 1e-9  # cover the full [0,1] range, half-open bins

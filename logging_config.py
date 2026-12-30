@@ -10,19 +10,6 @@ def setup_logging(
     console_output=True,
     file_output=True
 ):
-    """
-    Configure logging with rotation and proper formatting.
-    
-    Args:
-        log_level: Logging level (default: INFO)
-        log_dir: Directory for log files (default: "logs")
-        console_output: Whether to log to console (default: True)
-        file_output: Whether to log to files (default: True)
-    
-    Returns:
-        Logger instance
-    """
-    
     # Create logs directory if it doesn't exist
     if file_output:
         os.makedirs(log_dir, exist_ok=True)
@@ -99,23 +86,10 @@ def setup_logging(
 
 
 def get_logger(name):
-    """
-    Get a logger instance for a specific module.
-    
-    Usage:
-        logger = get_logger(__name__)
-    """
     return logging.getLogger(name)
 
 
 def cleanup_old_logs(log_dir="logs", days_to_keep=30):
-    """
-    Delete log files older than specified days.
-    
-    Args:
-        log_dir: Directory containing log files
-        days_to_keep: Number of days to retain logs
-    """
     import glob
     import time
     

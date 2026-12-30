@@ -1,33 +1,3 @@
-"""
-Stage 8: pre-registered train/test split regimes. Written and locked before
-Stage 9's evaluation harness runs -- see docs/PREREGISTRATION.md (Stage 11)
-for why that ordering matters: a split chosen after seeing results is the
-exact post-hoc-rationalization failure mode this rebuild exists to avoid.
-
-Three regimes, none of which existed anywhere in the original pipeline
-(verified: the original split was a pure date cut over the SAME cells --
-P(historical_fire=1) identical to 13 decimal places between train and test):
-
-  - Temporal: all cells, train on years < HOLDOUT_YEAR, test on
-    HOLDOUT_YEAR. Tests "next season, same places."
-  - Spatial: group-k-fold on block_id (~4-degree blocks from Stage 1), all
-    years in both train and test, with a SPATIAL_BLOCK_BUFFER_RING of
-    adjacent blocks excluded from training around each held-out fold so
-    spatial autocorrelation can't bleed across the fold boundary. Tests
-    "new place, same season range."
-  - Spatio-temporal: both at once, using fold 0 (fixed by SEED, never
-    re-rolled after seeing results) combined with the temporal holdout.
-    Pre-registered as the deciding regime for Stage 11's gate -- the only
-    one of the three that answers the operationally relevant question ("new
-    place, new season") a deployed model actually faces.
-
-Plus a calibration split (Stage 10): fold 1's blocks, restricted to the
-training years -- disjoint from both the spatio-temporal fit-train and the
-test, reserved purely for probability calibration.
-
-Run as a module from the repo root: python3 -m ml.splits
-"""
-
 import numpy as np
 import pandas as pd
 from sklearn.cluster import KMeans
@@ -41,9 +11,6 @@ def _block_coords(block_id: str):
 
 
 def _buffer_ring(test_blocks: set, all_blocks: set, ring: int = config.SPATIAL_BLOCK_BUFFER_RING) -> set:
-    """Blocks within `ring` block-widths (SPATIAL_BLOCK_SIZE_DEG each) of any
-    test block -- excluded from training so spatial autocorrelation can't
-    bleed across the fold boundary."""
     test_coords = {_block_coords(b) for b in test_blocks}
     step = config.SPATIAL_BLOCK_SIZE_DEG
     buffer_blocks = set()
@@ -67,27 +34,6 @@ def _raw_spatial_folds(block_ids, k: int, seed: int):
 
 def spatial_folds(block_ids, k: int = config.N_SPATIAL_FOLDS, seed: int = config.SEED,
                     block_positive_counts: dict = None, min_fold_positives: int = 1000):
-    """Assigns each unique block_id to one of k folds via KMeans on block
-    centroid coordinates -- geographically CONTIGUOUS folds, not a random
-    scatter. A random per-block assignment was tried first and rejected:
-    on this project's dense 4-degree block grid (172 blocks covering all of
-    Canada), a random 20%-per-fold test set has a same-or-adjacent-fold
-    neighbor almost everywhere, so the buffer ring (SPATIAL_BLOCK_BUFFER_RING)
-    ended up excluding 63% of all rows from training -- verified directly.
-    Contiguous regions keep the buffer to just each region's boundary.
-
-    `block_positive_counts`: pass {block_id: total positive-row count
-    across all years} to guard against a real failure mode found in this
-    project -- a purely geographic KMeans partition landed an entire fold
-    (33 blocks, 907K downstream rows) in the high Arctic tundra, which
-    structurally never burns, giving Stage 10's calibration split ZERO
-    positives and silently collapsing IsotonicRegression to a constant.
-    Any fold with fewer than min_fold_positives total positive rows has
-    its blocks reassigned to their nearest positive-containing fold by
-    centroid distance -- deterministic, based only on label counts (never
-    on any model's performance), so this can't become a way to p-hack
-    results after the fact. Omit `block_positive_counts` to get the raw,
-    unrepaired partition."""
     folds, coords, unique_blocks = _raw_spatial_folds(block_ids, k, seed)
     if block_positive_counts is None:
         return folds
@@ -121,9 +67,6 @@ def spatial_folds(block_ids, k: int = config.N_SPATIAL_FOLDS, seed: int = config
 
 
 def compute_block_positive_counts(df: pd.DataFrame, target_col: str = f"label_w{config.PRIMARY_LABEL_WINDOW}") -> dict:
-    """{block_id: total positive-row count across ALL years in df} -- feed
-    straight into spatial_folds' block_positive_counts to repair any
-    degenerate (zero-fire) fold before it's used anywhere."""
     return df.groupby("block_id")[target_col].sum().to_dict()
 
 
@@ -145,8 +88,6 @@ def spatial_split(df: pd.DataFrame, folds, fold_idx: int):
 
 
 def spatio_temporal_split(df: pd.DataFrame, folds):
-    """The pre-registered deciding regime for Stage 11: fold 0's held-out
-    blocks combined with the temporal holdout year."""
     test_blocks = folds[0]
     all_blocks = set(df["block_id"].unique())
     buffer_blocks = _buffer_ring(test_blocks, all_blocks)
@@ -158,10 +99,6 @@ def spatio_temporal_split(df: pd.DataFrame, folds):
 
 
 def calibration_split(df: pd.DataFrame, folds):
-    """Disjoint from the spatio-temporal train/test above: fold 1's blocks,
-    restricted to the training years, reserved purely for Stage 10's
-    probability calibration -- never used to fit the model, never touched
-    for evaluation."""
     train_mask, test_mask = spatio_temporal_split(df, folds)
     calib_blocks = folds[1]
     calib_mask = df["block_id"].isin(calib_blocks) & (df["year"] < config.HOLDOUT_YEAR)

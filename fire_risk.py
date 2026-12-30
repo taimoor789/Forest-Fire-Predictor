@@ -23,7 +23,6 @@ DANGER_CLASS_COLORS = {
 }
 
 def cleanup_old_weather_data(days_to_keep=45):  
-    """Delete weather data files older than specified days"""
     weather_files = sorted(glob.glob("weather_data/*.csv"))
     
     if len(weather_files) > days_to_keep:
@@ -36,16 +35,10 @@ def cleanup_old_weather_data(days_to_keep=45):
                 logger.warning(f"Could not delete {old_file}: {e}")
 
 class CanadianFireWeatherIndex:
-    """
-    Pure implementation of Canadian FWI System
-    Uses official algorithms without modifications
-    """ 
-    
     def __init__(self):
         self.version = "2.1.0"
     
     def sanitize_value(self, value, default, min_val, max_val):
-        """Ensure values are valid numbers within range"""
         try:
             val = float(value)
             if np.isnan(val) or np.isinf(val):
@@ -55,16 +48,7 @@ class CanadianFireWeatherIndex:
             return default
     
     def get_seasonal_initial_codes(self, month):
-        """
-        Get realistic starting FWI codes based on seasonal weather patterns.
-        
-        These values represent typical fuel moisture conditions at the start 
-        of each season after the preceding months' weather patterns.
-        """
-        
         if month in [12, 1, 2]:  # Winter
-            # After fall rains, fuels are VERY wet
-            # Snow cover, high humidity, cold temps
             return {
                 'ffmc': 72.0,  # Wet fine fuels
                 'dmc': 2.0,    # Very low duff moisture loss
@@ -73,8 +57,6 @@ class CanadianFireWeatherIndex:
             }
             
         elif month in [3, 4]:  # Early Spring
-            # Thawing, but still plenty of moisture
-            # Ground saturated from snowmelt
             return {
                 'ffmc': 76.0,  # Fuels starting to dry
                 'dmc': 4.0,    # Some drying beginning
@@ -83,8 +65,6 @@ class CanadianFireWeatherIndex:
             }
             
         elif month in [5, 6]:  # Late Spring
-            # Warmer, drying accelerating
-            # But still have spring moisture
             return {
                 'ffmc': 81.0,  # Moderate drying
                 'dmc': 10.0,   # Duff layer drying
@@ -93,8 +73,6 @@ class CanadianFireWeatherIndex:
             }
             
         elif month in [7, 8, 9]:  # Summer (Peak Fire Season)
-            # Peak drying, highest fire danger period
-            # Weeks of hot, dry weather
             return {
                 'ffmc': 86.0,  # Dry fine fuels
                 'dmc': 18.0,   # Significant duff drying
@@ -103,8 +81,6 @@ class CanadianFireWeatherIndex:
             }
             
         else:  # October-November (Fall)
-            # Summer dryness still present
-            # But rains starting to return
             return {
                 'ffmc': 80.0,  # Still relatively dry
                 'dmc': 12.0,   # Moderate duff moisture
@@ -113,12 +89,6 @@ class CanadianFireWeatherIndex:
             }
     
     def calculate_ffmc(self, temp, humidity, wind, rain, prev_ffmc=85):
-        """
-        Fine Fuel Moisture Code (FFMC)
-        
-        Represents moisture content of litter and fine fuels (1-2 hour timelag).
-        This is the top layer of the forest floor that dries/wets quickly.
-        """
         # Sanitize inputs
         temp = self.sanitize_value(temp, 15, -50, 50)
         humidity = self.sanitize_value(humidity, 50, 1, 100)
@@ -238,13 +208,6 @@ class CanadianFireWeatherIndex:
         return float(dc)
     
     def calculate_isi(self, wind, ffmc):
-        """
-        Initial Spread Index (ISI)
-        
-        Combines FFMC and wind speed to estimate fire spread rate.
-        Represents the rate of fire spread without fuel considerations.
-        
-        """
         wind = self.sanitize_value(wind, 10, 0, 100)
         ffmc = self.sanitize_value(ffmc, 85, 0, 101)
         
@@ -263,13 +226,6 @@ class CanadianFireWeatherIndex:
         return float(isi)
     
     def calculate_bui(self, dmc, dc):
-        """
-        Buildup Index (BUI)
-        
-        Combines DMC and DC to represent total fuel available for combustion.
-        Indicates the amount of fuel available for fire.
-
-        """
         dmc = self.sanitize_value(dmc, 6, 0, 500)
         dc = self.sanitize_value(dc, 15, 0, 1000)
         
@@ -286,13 +242,6 @@ class CanadianFireWeatherIndex:
         return float(bui)
     
     def calculate_fwi(self, isi, bui):
-        """
-        Fire Weather Index (FWI)
-        
-        Combines ISI and BUI to produce a general index of fire intensity.
-        This is the primary output of the FWI System.
-        
-        """
         isi = self.sanitize_value(isi, 1, 0, 100)
         bui = self.sanitize_value(bui, 10, 0, 500)
         
@@ -314,15 +263,6 @@ class CanadianFireWeatherIndex:
         return float(s)
     
     def get_danger_class(self, fwi):
-        """
-        Canadian FWI1987 Fire Danger Classification
-
-        These are the FWI1987 (Van Wagner, 1987) danger class boundaries.
-        They represent fire behavior potential, not ignition probability.
-        Exact class boundaries vary by provincial/territorial fire agency;
-        these are not a single official ECCC standard.
-
-        """
         fwi = self.sanitize_value(fwi, 5, 0, 100)
 
         if fwi < 2:
@@ -338,14 +278,10 @@ class CanadianFireWeatherIndex:
         else:
             return "Extreme", fwi, "#9C27B0"
 
-# The ML model's 4 tier names are a subset of the FWI names above (see
-# model_components/tiers.json) -- reusing the same colors keeps the two
-# systems visually consistent rather than picking an unrelated palette.
 ML_TIER_COLORS = {"Very Low": "#4CAF50", "Low": "#8BC34A", "Moderate": "#FFEB3B", "High": "#FF9800"}
 
 FWI_STATE_FILE = "data/fwi_state.json"
-GAP_REINIT_DAYS = 3     # a gap this long or longer triggers a seasonal reinit
-                        # rather than continuing from stale persisted codes
+GAP_REINIT_DAYS = 3
 TREND_HISTORY_DAYS = 8  # need 7 days back plus today for dc_trend_7d/bui_trend_7d
 
 class FireWeatherProcessor:
@@ -354,21 +290,6 @@ class FireWeatherProcessor:
         self.fwi_calculator = CanadianFireWeatherIndex()
         self.processing_stats = {}
 
-        # ML layer (Stage 11 gate: SHIP, docs/PREREGISTRATION.md's Amendments
-        # section, 2026-09-11) -- loaded in SHADOW MODE only. process_all_
-        # locations still classifies danger_class/color_code with the FWI
-        # thresholds exclusively; the ML score is computed alongside and
-        # logged, never served, until a separate decision is made to flip
-        # after watching real agreement/disagreement for 2-4 weeks (Stage 12).
-        #
-        # Load is fail-safe by design: any missing file, schema mismatch, or
-        # exception here disables ML scoring for the whole run (self.ml_model
-        # stays None) rather than ever risking live FWI serving. This is also
-        # why fire_risk.py imports joblib directly instead of importing
-        # anything from ml/ -- requirements-ml.txt is deliberately kept out
-        # of the deploy-time requirements.txt, so the live path must stay
-        # buildable with only a fitted model + small JSON files, never
-        # geopandas/shapely/lightgbm/shap.
         self.ml_model = None
         self.ml_calibrator = None
         self.ml_feature_cols = None
@@ -400,7 +321,6 @@ class FireWeatherProcessor:
         return f"{lat:.4f}_{lon:.4f}"
 
     def load_fwi_state(self):
-        """Load each cell's persisted FFMC/DMC/DC + trend history from the last run."""
         if os.path.exists(FWI_STATE_FILE):
             try:
                 with open(FWI_STATE_FILE) as f:
@@ -410,7 +330,6 @@ class FireWeatherProcessor:
         return {}
 
     def save_fwi_state(self, state):
-        """Persist state atomically so a crash mid-write can't leave a truncated file."""
         os.makedirs(os.path.dirname(FWI_STATE_FILE) or ".", exist_ok=True)
         tmp_path = FWI_STATE_FILE + ".tmp"
         with open(tmp_path, "w") as f:
@@ -418,12 +337,10 @@ class FireWeatherProcessor:
         os.replace(tmp_path, FWI_STATE_FILE)
 
     def _num_or(self, row, col, default=0.0):
-        """Get row[col] as a plain number, treating a missing column or NaN as default."""
         val = row.get(col, default)
         return default if pd.isna(val) else val
 
     def sanitize_for_json(self, value):
-        """Convert any invalid float to a valid JSON-compliant number"""
         if value is None:
             return 0.0
         try:
@@ -435,7 +352,6 @@ class FireWeatherProcessor:
             return 0.0
 
     def sanitize_dict_for_json(self, data):
-        """Recursively sanitize all floats in a dictionary"""
         if isinstance(data, dict):
             return {k: self.sanitize_dict_for_json(v) for k, v in data.items()}
         elif isinstance(data, list):
@@ -449,11 +365,6 @@ class FireWeatherProcessor:
     def get_ml_danger_class(self, lat, lon, ffmc, dmc, dc, isi, bui, fwi, date,
                               hist_fire_any_prior, hist_fire_count_prior_20y_log1p, years_since_last_fire,
                               dc_trend_7d=0.0, bui_trend_7d=0.0):
-        """Stage 10's trained model (model_components/), matching
-        ml/train.py's exact A5 feature set and column order -- never a
-        re-derived subset. Returns (tier_name, calibrated_probability).
-        Caller must check self.ml_model is not None first (shadow mode
-        disables this entirely if the artifacts failed to load)."""
         province = self.get_province(lat, lon)
         day_of_year = date.timetuple().tm_yday
         month = date.month
@@ -476,18 +387,12 @@ class FireWeatherProcessor:
 
         bounds = self.ml_tier_bounds
         names = self.ml_tier_names
-        # Half-open bins: [bounds[i], bounds[i+1]) so a score sitting exactly
-        # on a boundary lands in the tier above it, not the one below. The
-        # last bin is an open-ended catch-all (bounds[-1] is a >1.0 cap, see
-        # ml/train.py's derive_tiers), so the loop deliberately stops one
-        # bin short and falls through to it for the top tier.
         for i in range(len(bounds) - 2):
             if bounds[i] <= calibrated_prob < bounds[i + 1]:
                 return names[i], calibrated_prob
         return names[-1], calibrated_prob
         
     def load_historical_weather(self, days_back=45):  
-        """Load historical weather data for FWI accumulation"""
         weather_files = sorted(glob.glob("weather_data/*.csv"))
         
         if not weather_files:
@@ -511,20 +416,12 @@ class FireWeatherProcessor:
                     'wind_speed': 'float32',
                     'pressure': 'float32',
                     'precip_24h_mm': 'float32',
-                    # legacy columns from the retired OpenWeather/station
-                    # collector -- still present in older files inside the
-                    # 45-day window; calculate_accumulated_fwi() falls back
-                    # to summing these when precip_24h_mm isn't available.
                     'rain_1h_mm': 'float32',
                     'rain_3h_mm': 'float32',
                     'snow_1h_mm': 'float32',
                     'snow_3h_mm': 'float32'
                 })
 
-                # Reject implausible/sentinel rows instead of letting
-                # sanitize_value() silently clip them into valid-looking
-                # numbers (e.g. a -999 sentinel becomes 1% humidity).
-                # A row failing any check is dropped from this day's history.
                 before = len(df)
                 valid = pd.Series(True, index=df.index)
                 if 'temperature' in df:
@@ -564,10 +461,6 @@ class FireWeatherProcessor:
         return combined
     
     def _get_precip_24h(self, day):
-        """precip_24h_mm (Open-Meteo, a true 24h accumulation) is preferred;
-        fall back to summing the legacy hourly/3h fields for older files
-        still inside the window that predate the switch away from the
-        OpenWeather station collector."""
         precip_24h = day.get('precip_24h_mm', None)
         if precip_24h is not None and not pd.isna(precip_24h):
             return precip_24h
@@ -575,13 +468,6 @@ class FireWeatherProcessor:
             self._num_or(day, 'snow_1h_mm') + self._num_or(day, 'snow_3h_mm'))
 
     def advance_one_day(self, prev_ffmc, prev_dmc, prev_dc, recent, day, current_date):
-        """Apply one day's weather to persisted FFMC/DMC/DC codes and update
-        the trailing dc/bui history used for the 7-day trend features.
-
-        `recent` is a list of up to TREND_HISTORY_DAYS {date, dmc, dc}
-        dicts, oldest first; the entry 7 days back gives dc_trend_7d /
-        bui_trend_7d. Returns (ffmc, dmc, dc, recent, result_dict).
-        """
         temp = day.get('temperature', 15)
         humidity = day.get('humidity', 50)
         wind = day.get('wind_speed', 10)
@@ -616,13 +502,6 @@ class FireWeatherProcessor:
         return ffmc, dmc, dc, recent, self.sanitize_dict_for_json(result)
 
     def bootstrap_from_window(self, location_history, current_date):
-        """First-run / gap-recovery path: no persisted state to continue
-        from, so replay whatever weather history is on disk (up to 45
-        days), starting from get_seasonal_initial_codes() for the first
-        available day rather than a flat spring-startup default. Returns
-        (ffmc, dmc, dc, recent) ready to hand to advance_one_day() for
-        today.
-        """
         location_history = location_history.sort_values('file_date')
 
         if len(location_history) == 0:
@@ -645,13 +524,6 @@ class FireWeatherProcessor:
         logger.info("Processing Pure Canadian Fire Weather Index System...")
         start_time = datetime.now()
 
-        # Load each cell's persisted FFMC/DMC/DC + trend history from the
-        # last run. Cells with no entry (first run) or a gap of more than
-        # GAP_REINIT_DAYS since their last entry fall back to replaying the
-        # 45-day weather window from seasonal initial codes -- see
-        # bootstrap_from_window(). Everything else continues directly from
-        # yesterday's persisted codes, which is what lets DC reach real
-        # seasonal drought values instead of resetting every run.
         fwi_state = self.load_fwi_state()
         historical_data = None  # lazily loaded only if a cell needs bootstrapping
 
@@ -660,11 +532,6 @@ class FireWeatherProcessor:
             weather_files = glob.glob("weather_data/*.csv")
             if not weather_files:
                 raise FileNotFoundError("No weather data files found in weather_data/")
-            # Select by parsed filename (YYYY-MM-DD.csv), not os.path.getctime.
-            # In CI, every file in weather_data/ is materialized by a single
-            # `git checkout` -- all ctimes become the checkout time, not the
-            # data date -- so ctime-based selection can silently pick an
-            # arbitrary old file and then persist that as today's FWI state.
             weather_file = max(weather_files, key=lambda p: os.path.basename(p))
         
         today_data = pd.read_csv(weather_file, dtype={
@@ -678,17 +545,8 @@ class FireWeatherProcessor:
         })
         logger.info(f"Processing {len(today_data)} locations from {weather_file}")
 
-        # Same date format load_historical_weather() stamps onto each row
-        # (file_date), used below to exclude today's own file from the
-        # bootstrap replay window -- it's read separately as today_data and
-        # applied once via advance_one_day(), so replaying it too would
-        # double-apply today's weather.
         weather_file_date_str = os.path.basename(weather_file).replace('.csv', '')
 
-        # Add historical fire context. hist_fire_any_prior/_count_prior_20y_log1p/
-        # years_since_last_fire are the leak-free Stage 2 features the ML
-        # model actually trained on (ml/build_historical_fire.py); the plain
-        # `historical_fire` column is kept only for older non-ML consumers.
         try:
             fire_df = pd.read_csv("data/canada_fire_grid.csv", usecols=[
                 'lat', 'lon', 'historical_fire',
@@ -700,10 +558,6 @@ class FireWeatherProcessor:
             today_data['hist_fire_count_prior_20y_log1p'] = today_data['hist_fire_count_prior_20y_log1p'].fillna(0.0)
             today_data['years_since_last_fire'] = today_data['years_since_last_fire'].fillna(0.0)
         except (FileNotFoundError, ValueError) as e:
-            # ValueError covers an old-schema canada_fire_grid.csv missing
-            # the Stage 2 columns (data/ is gitignored -- a deploy target
-            # may still have the pre-Stage-12 file until it's regenerated
-            # there too). Fail open to FWI-only rather than crash serving.
             logger.warning(f"Historical fire data unavailable or old schema ({e}); ML shadow scoring will be skipped")
             today_data['historical_fire'] = 0
             today_data['hist_fire_any_prior'] = 0
@@ -770,24 +624,9 @@ class FireWeatherProcessor:
                         'recent': recent,
                     }
 
-                    # FWI-threshold danger classification. As of the
-                    # 2026-09-28 promotion decision (docs/PREREGISTRATION.md)
-                    # this is no longer what the frontend should treat as
-                    # primary -- see serving_* below -- but danger_class/
-                    # color_code themselves are deliberately left meaning
-                    # exactly what they always have (FWI's own tier), never
-                    # renamed or repointed, since ml/shadow_snapshot.py and
-                    # ml/shadow_report.py's FWI-vs-ML comparison depend on
-                    # that field continuing to mean FWI specifically. Also
-                    # doubles as the fail-safe fallback if ML is unavailable.
                     danger_class, _, color = self.fwi_calculator.get_danger_class(fwi_data['fwi'])
                     adjusted_fwi = fwi_data['fwi']
 
-                    # ML scoring: computed and logged always. A failure here
-                    # must never affect the FWI result above -- caught and
-                    # skipped per-cell, not allowed to abort the whole run,
-                    # and the serving_* fields below fall back to FWI's own
-                    # classification if it happens.
                     ml_danger_class, ml_risk_probability = None, None
                     if self.ml_model is not None:
                         try:
@@ -802,10 +641,6 @@ class FireWeatherProcessor:
                         except Exception as e:
                             logger.warning(f"ML shadow scoring failed for {lat},{lon}: {e}")
 
-                    # precip_24h_mm (Open-Meteo, a true 24h total) is
-                    # authoritative; fall back to summing the legacy
-                    # hourly/3h fields for files predating the collector
-                    # switch. Never mislabel a 24h total as an hourly one.
                     precip_24h = self._num_or(row, 'precip_24h_mm', None)
                     if precip_24h is None:
                         precip_24h = (self._num_or(row, 'rain_1h_mm') + self._num_or(row, 'rain_3h_mm') +
@@ -817,15 +652,6 @@ class FireWeatherProcessor:
                         danger_class = "Moderate"
                         color = "#FFEB3B"
 
-                    # serving_* is the single field set the frontend should
-                    # read -- whichever system is actually primary right
-                    # now, decoupled from which one computed it. ML when
-                    # available; FWI's own (already-repaired-if-needed)
-                    # classification as the fail-safe fallback (matching
-                    # /api/danger-classes' own default, see main.py -- a
-                    # known, accepted gap: in the rare case ML is
-                    # unavailable, that endpoint still describes ML's tiers
-                    # until the next code deploy, not autodetected).
                     if ml_danger_class is not None:
                         serving_danger_class = ml_danger_class
                         serving_color_code = ML_TIER_COLORS.get(ml_danger_class, color)
@@ -845,8 +671,6 @@ class FireWeatherProcessor:
                         'color_code': color,
                         'ml_danger_class': ml_danger_class,  # ML's own tier, regardless of what's primary
                         'ml_risk_probability': ml_risk_probability,
-                        # The field the frontend should actually read: whichever system is
-                        # primary right now (ML, with FWI as fail-safe fallback -- see above).
                         'serving_danger_class': serving_danger_class,
                         'serving_color_code': serving_color_code,
                         'serving_risk_probability': serving_risk_probability,
@@ -922,13 +746,6 @@ class FireWeatherProcessor:
             }
         }
 
-        # Shadow-mode ML-vs-FWI comparison -- logged for the 2-4 week
-        # observation period (docs/PREREGISTRATION.md's Stage 12 shadow-mode
-        # note), never used to alter what's served. Agreement is capped
-        # below 100% structurally: the ML tier set currently has 4 tiers
-        # (see model_components/tiers.json), not FWI's 6, so a "Very High"/
-        # "Extreme" FWI call can never string-match an ML tier -- that's a
-        # real, expected disagreement, not a bug in this comparison.
         if self.ml_model is not None:
             scored = [r for r in results if r.get('ml_danger_class') is not None]
             if scored:
@@ -950,7 +767,6 @@ class FireWeatherProcessor:
         return results
     
     def get_province(self, lat, lon):
-        """Map coordinates to province with corrected boundaries"""
         province_bounds = {
             'BC': (48.3, -139.1, 60.0, -114.1),
             'AB': (49.0, -120.0, 60.0, -110.0),

@@ -1,22 +1,3 @@
-"""
-Pulls per-cell weather from Open-Meteo for every grid cell in
-data/canada_fire_grid.csv. Kept as a fallback alongside
-collect_weather_grid_eccc.py (the primary collector).
-
-Notes that matter for correctness, not just what the code does:
-- Pulled at 12:00 local standard time (the hour the FWI system is defined
-  on) and precip is `daily.precipitation_sum`, a true 24h total -- not an
-  hourly snapshot, which understates the FWI wetting branches.
-- Wind requested in km/h directly (`wind_speed_unit=kmh`); FWI expects km/h.
-- Output file is written once per day and left alone on later runs the same
-  day (`--force` to refetch) -- FWI needs one value per day, not whichever
-  hour's snapshot a repeated run happened to catch.
-- Optional `openmeteo_api_key` in config.json switches to the paid customer
-  endpoint. Without one, the free tier's documented 600 calls/min limit can
-  be throttled far lower from a shared egress IP with no clear recovery
-  window -- if that recurs, a key is the real fix, not more retry tuning.
-"""
-
 import argparse
 import json
 import math
@@ -54,19 +35,7 @@ if API_KEY:
     logger.info("Using Open-Meteo customer API (key configured)")
 else:
     API_URL = FREE_API_URL
-    # Conservative batch size for Open-Meteo's multi-location comma-separated
-    # request format. Empirically the API (or a proxy in front of it) starts
-    # rejecting requests with HTTP 414 (URI too long) somewhere between 500
-    # and 600 locations in one call; 100 stays well clear of that.
     BATCH_SIZE = 100
-    # Open-Meteo's documented free-tier limit is 600 calls/minute, and
-    # empirically each location in a multi-location request counts as one
-    # call against that budget. 15s between 100-location batches keeps this
-    # at 400 locations/min, a real margin under 600 -- though in practice
-    # from a shared/sandboxed egress IP even this can get throttled well
-    # before the documented ceiling, with no reliable recovery window. See
-    # the module docstring: an API key (config.json "openmeteo_api_key")
-    # is the real fix if that happens consistently.
     BATCH_PAUSE = 15.0
     RATE_LIMIT_DELAY = 65  # back off past the full window rather than
                             # retrying inside it, which only compounds the 429s
@@ -81,7 +50,6 @@ NOON = "T12:00"
 
 
 def fetch_batch(session, lats, lons, retry=0):
-    """Fetch one batch of locations. Returns the parsed JSON list, or None on failure."""
     params = {
         "latitude": ",".join(str(x) for x in lats),
         "longitude": ",".join(str(x) for x in lons),
@@ -140,7 +108,6 @@ def fetch_batch(session, lats, lons, retry=0):
 
 
 def extract_noon_values(location):
-    """Pull the 12:00-local-standard-time hourly values plus the 24h precip total."""
     hourly = location.get("hourly", {}) or {}
     times = hourly.get("time", []) or []
 
@@ -150,8 +117,6 @@ def extract_noon_values(location):
             idx = i
             break
     if idx is None and times:
-        # Shouldn't happen with forecast_days=1, but fall back to the
-        # midpoint of the day rather than silently dropping the cell.
         idx = len(times) // 2
 
     def at(var):
@@ -180,9 +145,6 @@ def main():
 
     Path(OUTPUT_DIR).mkdir(exist_ok=True)
 
-    # UTC, same as collect_weather_grid_eccc.py. This used Edmonton time, so
-    # as a fallback just after midnight UTC it saw yesterday's file, skipped
-    # the fetch, and reported success with no new data.
     today_str = os.environ.get("PIPELINE_DATE") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     output_path = Path(OUTPUT_DIR) / f"{today_str}.csv"
 

@@ -1,12 +1,6 @@
 name: Shadow eval - daily prediction snapshot
 
 on:
-  # workflow_run, NOT a clock guess. daily-pipeline.yml has
-  # timeout-minutes: 120 and a 10-37min collection step, so any fixed
-  # schedule risks silently snapshotting YESTERDAY's fwi_predictions.json
-  # under today's date -- which would corrupt the forward-window analysis
-  # in a way indistinguishable from real model drift. This also guarantees
-  # it never runs against a failed pipeline.
   workflow_run:
     workflows: ["Daily FWI pipeline"]
     types: [completed]
@@ -41,8 +35,6 @@ jobs:
       - name: Read today's served artifacts from the deploy branch
         run: |
           set -euo pipefail
-          # Read-only. This workflow NEVER pushes to deploy -- deploy has
-          # exactly one force-pusher (daily-pipeline.yml) and must keep it.
           git fetch --depth=1 origin deploy
           git checkout FETCH_HEAD -- fwi_predictions.json model_info.json model_components/tiers.json
           git reset --quiet
@@ -56,8 +48,6 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Install dependencies
-        # No geospatial deps here -- this script does no attribution, only
-        # requirements.txt (numpy/pandas/scipy already in it for spearmanr).
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt

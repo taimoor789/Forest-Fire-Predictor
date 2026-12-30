@@ -2,10 +2,6 @@ name: Daily FWI pipeline
 
 on:
   schedule:
-    # 15:37 UTC daily. GitHub starts scheduled runs on this repo 4-6 hours
-    # late; from the old 19:37 slot that landed around midnight UTC, where
-    # a run could start on one UTC date and finish on the next. Offset from
-    # the top of the hour since :00 is GitHub's most congested slot.
     - cron: "37 15 * * *"
   workflow_dispatch:
     inputs:
@@ -18,18 +14,12 @@ permissions:
   contents: write
 
 concurrency:
-  # A scheduled run and a manual run must never interleave: both read the
-  # same fwi_state.json from `deploy` and both force-push it back, so an
-  # overlap would silently drop or duplicate a day of FFMC/DMC/DC
-  # accumulation.
   group: daily-fwi-pipeline
   cancel-in-progress: false
 
 jobs:
   pipeline:
     runs-on: ubuntu-24.04  # ubuntu-latest moved to 26.04, which has no Python 3.11.9 build
-    # ECCC collection is ~10-20min; the Open-Meteo fallback is ~37min.
-    # 120 covers both back to back plus retries.
     timeout-minutes: 120
 
     steps:
@@ -64,17 +54,9 @@ jobs:
             fi
           done
 
-          # `git checkout <tree-ish> -- <path>` stages as well as
-          # materializes. Unstage so the publish step below builds its own
-          # index explicitly instead of inheriting this one.
           git reset --quiet
 
       - name: Pin the run date
-        # One UTC date for the whole run, so the collectors and the
-        # validation gate can't disagree if the run crosses midnight. If
-        # deploy already has this date's weather file, the day is already
-        # published: running again would feed the same weather through
-        # fwi_state.json twice and double-advance every cell's codes.
         run: |
           RUN_DATE=$(date -u +%F)
           echo "PIPELINE_DATE=$RUN_DATE" >> "$GITHUB_ENV"
@@ -124,8 +106,6 @@ jobs:
           if n < MIN_CELLS:
               fail.append(f"only {n} prediction records (expected >= {MIN_CELLS})")
 
-          # Catches a silent no-op that left yesterday's file in place: the
-          # timestamp is written fresh by fire_risk.py's main() every run.
           ts = preds.get("timestamp")
           try:
               age_h = (datetime.now() - datetime.fromisoformat(ts)).total_seconds() / 3600
@@ -142,9 +122,6 @@ jobs:
           except Exception as e:
               fail.append(f"data/fwi_state.json unreadable: {e}")
 
-          # The date pinned at the start of the run, not "now": a run that
-          # finished just after midnight UTC used to fail here looking for
-          # tomorrow's file.
           today = os.environ["PIPELINE_DATE"]
           if not os.path.exists(f"weather_data/{today}.csv"):
               have = sorted(os.path.basename(p) for p in glob.glob("weather_data/*.csv"))
@@ -176,23 +153,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # --orphan keeps the current index (main's tracked source files)
-          # and working tree, but drops all history. Re-publishing a single
-          # commit each day keeps the branch at one ~19MB-packed snapshot
-          # instead of accumulating ~4.6MB/day of binary churn forever
-          # (~1.7GB/yr) -- verified against actual file sizes before picking
-          # this approach.
           git checkout --quiet --orphan deploy-build
 
-          # Explicit paths only. NEVER `git add data` -- data/ also holds
-          # the ml/ rebuild pipeline's multi-GB parquet/GRIB archives
-          # (gitignored, irrelevant to serving).
           git add -f fwi_predictions.json model_info.json
           git add -f data/canada_fire_grid.csv data/fwi_state.json
-          # -A is required, not optional: cleanup_old_weather_data() in
-          # fire_risk.py deletes the oldest CSV each run, and -A is what
-          # stages that removal. Without it weather_data/ on this branch
-          # grows without bound even though the local copy stays capped.
           git add -A -f weather_data model_components
 
           git commit -q -m "data: FWI snapshot $(date -u +%Y-%m-%dT%H:%MZ)

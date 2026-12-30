@@ -1,30 +1,3 @@
-"""
-Pulls weather from ECCC's MSC Datamart (dd.weather.gc.ca) instead of
-Open-Meteo -- a free, no-key file server with no observed rate limit, unlike
-collect_weather_grid.py's Open-Meteo path, which stalled around ~2,000 of
-14,952 cells on this network.
-
-Architecture is deliberately bulk, not per-cell: a handful of whole-continent
-GRIB2 downloads sampled locally, O(1) requests instead of Open-Meteo's
-O(150) batched calls -- that's what avoids the same rate-limit wall.
-
-Two model sources by latitude: HRDPS (2.5km, temp/humidity/wind) + HRDPA
-(the analysis counterpart, used for precip since FWI's rain formulas need
-actual accumulated rain, not a forecast) below ~70.6N; GDPS (15km, global)
-above that, since HRDPS's domain doesn't cover the high Arctic at all.
-GDPS is deliberately used rather than falling back to the nearest in-domain
-HRDPS cell -- that would reintroduce the station-smearing problem this
-migration exists to fix. GDPS has no matching analysis product, so its
-cells use GDPS's own forecast precip instead of an HRDPA equivalent.
-
-Each cell picks the forecast lead-hour nearest its local noon (standard
-time) from the latest published run -- this buckets 14,952 cells into a
-handful of distinct lead-hours (one per timezone present), not one file
-per cell.
-
-Output: weather_data/YYYY-MM-DD.csv, same schema as collect_weather_grid.py.
-"""
-
 import argparse
 import os
 import re
@@ -49,29 +22,13 @@ GRID_FILE = "data/canada_fire_grid.csv"
 OUTPUT_DIR = "weather_data"
 REQUEST_TIMEOUT = 90  # these are multi-MB whole-continent files
 
-# Stage 12 (ML rebuild): canada_fire_grid.csv now carries an `in_canada`
-# column from a real land mask (ml/build_grid_domain.py), vs. the coarse
-# province bounding boxes this grid was originally built from -- filtering
-# to it cuts the processed grid from 14,952 to 7,537 cells (the other 7,415
-# are ocean/US territory the old boxes let through). Filtered here, at read
-# time, rather than by physically shrinking the CSV, specifically so this
-# is reversible with one flag if the filter ever needs to be backed out.
 FILTER_TO_IN_CANADA = True
 
-# HRDPS's continental domain tops out at ~70.61N in practice (verified
-# against a real file). Cells at or below this use HRDPS/HRDPA; cells
-# above it fall back to GDPS. The grid's own 0.5-degree rows land exactly
-# on this boundary (70.5 vs 71.0), so there's no per-cell ambiguity.
 HRDPS_LAT_CUTOFF = 70.5
 
 HRDPS_RUN_HOURS = [18, 12, 6, 0]
 GDPS_RUN_HOURS = [12, 0]  # GDPS is issued twice daily
 
-# Standard-time (not daylight) UTC offsets by province, used only to pick
-# which forecast lead-time hour approximates each cell's local noon. This
-# is intentionally coarse: it selects an integer hour from a smoothly
-# varying field, so provincial-boundary imprecision doesn't matter the way
-# it would for an actual timezone-correctness use case.
 PROVINCE_UTC_OFFSET = {
     'BC': -8, 'YT': -8,
     'AB': -7, 'NT': -7,
@@ -110,9 +67,6 @@ def get_province(lat, lon):
 
 
 def list_dir(url):
-    """Names of files/subdirectories in an Apache-style HTTP directory listing."""
-    # Retried: one slow response from the Datamart here used to fail the
-    # whole collector (3 of the 4 pipeline failures in early Nov 2026).
     for attempt in range(4):
         try:
             resp = requests.get(url, timeout=30)
@@ -128,7 +82,6 @@ def list_dir(url):
 
 
 def find_file(names, must_contain):
-    """First name containing every substring in must_contain (order-independent)."""
     for name in names:
         if all(s in name for s in must_contain):
             return name
@@ -136,21 +89,6 @@ def find_file(names, must_contain):
 
 
 def find_latest_run(model_dir_url_fn, run_hours, now_utc, max_lookback=8, is_ready=None):
-    """
-    model_dir_url_fn(date_str, run_hour) -> directory URL to test.
-    Walks backward through run_hours (today, then earlier days) until one
-    passes `is_ready(names)` (default: just non-empty). Returns
-    (date_str, run_hour, listing) for the most recent run that qualifies.
-    Used for HRDPA, where there's no per-cell lead-hour selection (the file
-    is always "the latest complete 24h analysis"), unlike the forecast
-    sources below.
-
-    A merely non-empty directory isn't always enough: HRDPA's 24h
-    accumulation needs the full period's observations ingested first, so a
-    just-issued run's directory can exist and list other files while
-    APCP-Accum24h specifically isn't published yet -- `is_ready` lets the
-    caller check for the exact file it needs, not just "something's there".
-    """
     if is_ready is None:
         is_ready = bool
 
@@ -174,22 +112,6 @@ def find_latest_run(model_dir_url_fn, run_hours, now_utc, max_lookback=8, is_rea
 
 
 def select_run_and_lead(lead_dir_url_fn, run_hours, target_utc_hour, now_utc, max_candidates=12):
-    """
-    Pick the most recent model run that can reach `target_utc_hour` (today,
-    UTC) with a small forward-looking lead, and confirm that specific
-    lead-hour directory is actually published.
-
-    Naively computing lead = (target - run_hour) % 24 against only the
-    single latest run is wrong whenever a timezone's local-noon UTC hour
-    falls *before* that run's start hour: the modulo wraps forward to
-    almost a full day later (tomorrow's near-noon) instead of falling back
-    to an already-published earlier run that covers today's target hour
-    directly with a short lead. This walks candidate runs newest-first and
-    only accepts one whose start time is at or before the target time.
-
-    lead_dir_url_fn(date_str, run_hour, lead_hour) -> directory URL to test.
-    Returns (date_str, run_hour, lead_hours).
-    """
     today0 = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
     target_dt = today0 + timedelta(hours=target_utc_hour)
 
@@ -215,11 +137,6 @@ def select_run_and_lead(lead_dir_url_fn, run_hours, target_utc_hour, now_utc, ma
 
 
 def download_and_parse(url, retries=3, delay=5):
-    """Download a GRIB2 file to a temp path and parse its first message.
-    eccodes needs a real file descriptor (codes_grib_new_from_file rejects
-    an in-memory BytesIO), so this downloads to disk rather than to memory.
-    Returns (lats, lons, values, units); the temp file is always cleaned up.
-    """
     import tempfile
     tmp_path = None
     try:
@@ -258,7 +175,6 @@ def download_and_parse(url, retries=3, delay=5):
 
 
 def sample(lats, lons, values, target_lat, target_lon):
-    """Nearest-neighbor sample at each target point via a KD-tree."""
     tree = cKDTree(np.column_stack([lats, lons]))
     _, idx = tree.query(np.column_stack([target_lat, target_lon]))
     return values[idx]
@@ -277,25 +193,15 @@ def gdps_dir_url(date_str, run_hour, lead_hour):
 
 
 def target_utc_hour_for_offset(utc_offset):
-    """The UTC hour corresponding to local noon (standard time) at this offset."""
     return round(12 - utc_offset) % 24
 
 
 def fetch_hrdps_fields(date_str, run_hour, lead_hour):
-    """Download+parse TMP/RH/WSPD/PRES for one lead hour. Returns dict of (lats,lons,values)."""
     url = hrdps_dir_url(date_str, run_hour, lead_hour)
     names = list_dir(url)
     if not names:
         raise RuntimeError(f"No files listed at {url}")
 
-    # TMP_Sfc/WSPD_Sfc are the post-processed "WEonG" surface product, which
-    # (verified) isn't computed at lead 000 (T+0, the initial-conditions
-    # step) -- only at lead >= 1. TMP_AGL-2m/WIND_AGL-10m are the
-    # underlying raw model-level fields instead: present at every lead
-    # hour including 000, and the same quantity (WIND_AGL-10m's GRIB
-    # shortName is "10si", identical to WSPD_Sfc's -- confirmed by
-    # comparing both at a lead hour where both exist). RH_AGL-2m and
-    # PRES_Sfc don't have this gap.
     wanted = {
         "temperature": ["_TMP_AGL-2m_"],
         "humidity": ["_RH_AGL-2m_"],
@@ -314,8 +220,6 @@ def fetch_hrdps_fields(date_str, run_hour, lead_hour):
 
 
 def fetch_gdps_fields(date_str, run_hour, lead_hour):
-    """Temp/RH/wind/pressure only -- see fetch_gdps_precip for why
-    precipitation is handled separately."""
     url = gdps_dir_url(date_str, run_hour, lead_hour)
     names = list_dir(url)
     if not names:
@@ -339,12 +243,6 @@ def fetch_gdps_fields(date_str, run_hour, lead_hour):
 
 
 def fetch_gdps_precip(date_str, run_hour, lead_hour=24):
-    """GDPS only publishes Precip-Accum24h at 24h-multiple lead times
-    (verified: absent at 000/003/006/012/018, present at 024) -- unlike
-    temp/RH/wind, which publish every hour. So this always uses lead=24
-    regardless of which lead hour temp/RH/wind used for local noon,
-    mirroring how HRDPA precip is decoupled from HRDPS's lead-hour choice.
-    """
     url = gdps_dir_url(date_str, run_hour, lead_hour)
     names = list_dir(url)
     fname = find_file(names, ["_Precip-Accum24h_Sfc_"])
@@ -360,8 +258,6 @@ def fetch_hrdpa_precip(date_str, run_hour):
     if not names:
         raise RuntimeError(f"No files listed at {url}")
 
-    # Prefer the final (non-Prelim) 24h accumulation; fall back to Prelim
-    # if the final hasn't been published yet for this run.
     prelim = [n for n in names if "APCP-Accum24h" in n and "Prelim" in n]
     final = [n for n in names if "APCP-Accum24h" in n and "Prelim" not in n]
     fname = final[0] if final else (prelim[0] if prelim else None)
@@ -372,7 +268,6 @@ def fetch_hrdpa_precip(date_str, run_hour):
 
 
 def convert_units(key, values, units):
-    """Normalize each field to the schema fire_risk.py expects."""
     if key == "temperature":
         return values - 273.15 if "K" in units else values
     if key == "wind_speed":
@@ -390,8 +285,6 @@ def main():
     Path(OUTPUT_DIR).mkdir(exist_ok=True)
 
     now_utc = datetime.now(timezone.utc)
-    # PIPELINE_DATE (set once per run by daily-pipeline.yml) pins the output
-    # date so every step of a run agrees on it even across midnight UTC.
     today_str = os.environ.get("PIPELINE_DATE") or now_utc.strftime("%Y-%m-%d")
     output_path = Path(OUTPUT_DIR) / f"{today_str}.csv"
 
@@ -415,11 +308,6 @@ def main():
         "temperature", "humidity", "wind_speed", "pressure", "precip_24h_mm"
     ], dtype=float)
 
-    # ---- HRDPS: temperature / humidity / wind / pressure, bucketed by lead hour ----
-    # Each UTC-offset group picks its own (run, lead) pair -- not one shared
-    # run for the whole domain -- since a zone whose local-noon UTC hour has
-    # already passed relative to the very latest run needs to fall back to
-    # an earlier run instead (see select_run_and_lead's docstring).
     hrdps_cells = grid[grid["in_hrdps_domain"]]
     if len(hrdps_cells):
         for offset, group in hrdps_cells.groupby("utc_offset"):
@@ -433,10 +321,6 @@ def main():
                 sampled = sample(lats, lons, values, group["lat"].values, group["lon"].values)
                 results.loc[group.index, key] = convert_units(key, sampled, units)
 
-        # ---- HRDPA: precipitation (analysis, not forecast) ----
-        # Freshest published analysis, independent of which HRDPS run(s)
-        # were used above for temp/RH/wind -- HRDPA's own publication
-        # schedule can lag HRDPS's forecast runs.
         hrdpa_date, hrdpa_run, _ = find_latest_run(
             lambda d, r: hrdpa_dir_url(d, r), HRDPS_RUN_HOURS, now_utc,
             is_ready=lambda names: any("APCP-Accum24h" in n for n in names)
@@ -446,7 +330,6 @@ def main():
         sampled = sample(lats, lons, values, hrdps_cells["lat"].values, hrdps_cells["lon"].values)
         results.loc[hrdps_cells.index, "precip_24h_mm"] = convert_units("precip_24h_mm", sampled, units)
 
-    # ---- GDPS: temp/RH/wind/pressure, for cells above HRDPS's domain (high Arctic) ----
     gdps_cells = grid[~grid["in_hrdps_domain"]]
     if len(gdps_cells):
         for offset, group in gdps_cells.groupby("utc_offset"):
@@ -460,12 +343,6 @@ def main():
                 sampled = sample(lats, lons, values, group["lat"].values, group["lon"].values)
                 results.loc[group.index, key] = convert_units(key, sampled, units)
 
-        # ---- GDPS precip: only published at 24h-multiple lead times, so
-        # picked independently of the per-offset noon lead above (same
-        # reasoning as HRDPA vs HRDPS). No GDPS analysis-product
-        # equivalent to HRDPA is available, so this is a 24h-accumulated
-        # forecast standing in for an observation, for these ~4,300
-        # high-Arctic cells only.
         gdps_precip_date, gdps_precip_run, _ = find_latest_run(
             lambda d, r: gdps_dir_url(d, r, 24), GDPS_RUN_HOURS, now_utc,
             is_ready=lambda names: any("_Precip-Accum24h_Sfc_" in n for n in names)

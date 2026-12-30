@@ -14,12 +14,6 @@ script_dir = Path(__file__).parent.absolute()
 os.chdir(script_dir)
 
 def run_script(script_name):
-    """Run a Python script and return True if successful, False if failed.
-
-    stdout/stderr are inherited from the parent (not captured), so output
-    streams live -- a 20-minute ECCC pull otherwise shows nothing in a CI
-    log until it finishes and looks hung.
-    """
     try:
         print(f"Running {script_name}...")
         subprocess.run(
@@ -36,7 +30,6 @@ def run_script(script_name):
         return False
 
 def start_api_server():
-    """Start the FastAPI server in the background"""
     try:
         process = subprocess.Popen(
             [sys.executable, "main.py"],
@@ -63,15 +56,6 @@ def start_api_server():
         return None
 
 def run_data_pipeline():
-    """Run the Fire Weather Index data pipeline.
-
-    collect_weather_grid_eccc.py (ECCC HRDPS/GDPS/HRDPA) is the primary
-    weather collector; collect_weather_grid.py (Open-Meteo) is kept as a
-    fallback, used only if the primary fails outright -- matching the
-    "kept as fallback" intent already documented in that module's own
-    docstring. This function used to call the Open-Meteo collector
-    unconditionally, a leftover from before the ECCC migration.
-    """
     collectors = ["collect_weather_grid_eccc.py", "collect_weather_grid.py"]
 
     collected = None
@@ -98,7 +82,6 @@ def run_data_pipeline():
     return True
   
 def main():
-    """Main function to run the complete Fire Weather Index system"""
     try: 
         print("=" * 70)
         print("Forest Fire Risk Prediction System - Fire Weather Index")
@@ -153,7 +136,6 @@ def main():
     return 0
 
 def pipeline_only():
-    """Run only the Fire Weather Index data pipeline without starting the server"""
     print("=" * 70)
     print("Fire Weather Index Pipeline Mode")
     print(f"Running pipeline-only mode at {datetime.now()}")
